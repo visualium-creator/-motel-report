@@ -929,5 +929,44 @@ loadPage();
   }catch(e){}
 })();
 </script>
+<!-- ============================================================
+     지난 기록 정리 — 30일이 지난 보고서는 이 노트북에서 지운다 (구글 시트에는 그대로 남는다)
+     통째로 지우면 정리 기능만 없어진다.
+     ============================================================ -->
+<script>
+(function(){
+  try{
+    const KEEP=30,DAY=864e5;
+    const today=()=>new Date().toISOString().slice(0,10);
+    const limit=()=>new Date(Date.parse(today())-KEEP*DAY).toISOString().slice(0,10);
+    const isDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s);
+    const hasContent=d=>Object.values(d.rooms||{}).some(a=>a&&a.length)||['expenses','notes','claims'].some(k=>(d[k]||[]).length);
+    function clean(){
+      try{
+        const db=JSON.parse(localStorage.getItem('skyDb')||'{}'),min=limit(),day=k=>k.slice(0,10);
+        // 노트북 시계가 미래로 잘못 가 있으면 멀쩡한 기록까지 지우게 되므로, 최근 7일 안에 제출한 날이 있을 때만 정리한다
+        const last=Object.keys(db).filter(k=>isDate(day(k))&&db[k].submitted).map(day).sort().pop();
+        if(!last||Date.parse(today())-Date.parse(last)>7*DAY)return;
+        let n=0;
+        Object.keys(db).forEach(k=>{
+          if(!isDate(day(k))||day(k)>=min||day(k)===getDate())return;
+          if(db[k].submitted||!hasContent(db[k])){delete db[k];n++;}      // 제출 안 된 내용이 있으면 지우지 않는다
+        });
+        if(n)localStorage.setItem('skyDb',JSON.stringify(db));
+        const ms=loadMs(),left=ms.filter(m=>!(addDateDays(m.checkinDate,m.nights||0)<min));
+        if(left.length<ms.length)saveMs(left);
+        const dis=loadDismissed(),old=Object.keys(dis).filter(d=>d<min);
+        if(old.length){old.forEach(d=>delete dis[d]);saveDismissed(dis);}
+      }catch(e){}
+    }
+    // 30일보다 오래된 날짜는 열리지 않게 한다 (빈 화면에 다시 입력·제출하는 것도 막는다)
+    const sel=document.getElementById('date-sel');
+    const setMin=()=>{sel.min=limit();};
+    document.addEventListener('change',e=>{if(e.target===sel&&(!sel.value||sel.value<limit()))sel.value=today();},true);
+    setMin();clean();
+    setInterval(()=>{setMin();clean();},36e5);
+  }catch(e){}
+})();
+</script>
 </body>
 </html>
