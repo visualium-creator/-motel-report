@@ -797,16 +797,15 @@ loadPage();
 </script>
 
 <!-- ============================================================
-     실시간 전송 (사장님 페이지용) — 위쪽 원래 코드와 분리된 부분
+     자동 백업 — 위쪽 원래 코드와 분리된 부분
      이 부분이 고장 나거나 인터넷이 끊겨도 입력·저장·제출은 그대로 된다.
      통째로 지우면 예전 웹앱과 똑같아진다.
      ============================================================ -->
 <style>
 .live-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;line-height:1.5;color:#5F5E5A;margin:0 0 .6rem;padding:0 2px}
+.live-bar[hidden]{display:none}
 .live-bar.box{background:#FEF3C7;color:#92400E;border-radius:7px;padding:8px 12px;font-size:13px}
 .live-bar.bad{background:#FEE2E2;color:#991B1B;border-radius:7px;padding:10px 12px;font-size:14px;font-weight:600}
-.live-dot{width:8px;height:8px;border-radius:50%;background:#1D9E75;flex:none}
-.live-dot.off{background:#D97706}
 .live-bar button{font:inherit;font-weight:600;padding:6px 14px;border-radius:7px;border:1px solid #D97706;background:#fff;color:#92400E;cursor:pointer}
 .live-code{font-size:20px;font-weight:700;letter-spacing:2px;color:#111}
 </style>
@@ -863,7 +862,7 @@ loadPage();
         const r=await post('sync',{token:m.token,items});
         const n=load();
         if(n.token===m.token){
-          if(r.code===401){save({status:'none',cut:true});online=true;}
+          if(r.code===401){save({status:'none'});online=true;}
           else if(r.data.status==='pending'){online=true;}
           else if(r.data.status==='ok'){
             online=true;
@@ -888,19 +887,22 @@ loadPage();
       draw();
     }
 
-    // ===== 위쪽 안내 줄 =====
-    const bar=document.createElement('div');bar.className='live-bar';bar.setAttribute('role','status');
+    // ===== 안내 줄: 평소엔 숨김. 저장 실패 경고와, 주소 끝에 #connect 를 붙여 연 등록 화면에서만 보인다 =====
+    const bar=document.createElement('div');bar.className='live-bar';bar.hidden=true;bar.setAttribute('role','status');
     document.querySelector('.wrap .header').after(bar);
     let drawn='';
     function draw(){
-      const m=load();const wait=(m.out||[]).length;let cls='live-bar',html='';
+      const m=load();let cls='live-bar',html='';
+      if(m.status==='ok'&&location.hash==='#connect')history.replaceState(null,'',location.pathname+location.search);
       if(failedSave){cls+=' bad';html='⚠️ 방금 입력이 저장되지 않았습니다. 새로고침하지 말고 사장님께 바로 연락해주세요.';}
-      else if(m.status==='pending'){cls+=' box';html='<span>사장님께 이 확인번호를 알려주세요</span><span class="live-code">'+String(m.code).replace(/\D/g,'')+'</span><span>승인되면 자동으로 연결됩니다. 입력은 계속하셔도 됩니다.</span>';}
-      else if(m.status==='ok')html=online?'<span class="live-dot"></span><span>사장님 페이지에 연결됨</span>':'<span class="live-dot off"></span><span>사장님 페이지 연결 끊김'+(wait?' · '+wait+'건은 연결되면 자동 전송':'')+' (입력과 제출은 정상입니다)</span>';
-      else{cls+=' box';html='<span>'+(m.cut?'사장님 페이지 연결이 해제됐습니다.':'이 노트북은 아직 사장님 페이지에 등록되지 않았습니다.')+'</span><button type="button">등록 요청</button>';}
-      if(cls+html===drawn)return;drawn=cls+html;bar.className=cls;bar.innerHTML=html;
+      else if(location.hash==='#connect'){
+        cls+=' box';
+        html=m.status==='pending'?'<span>확인번호</span><span class="live-code">'+String(m.code).replace(/\D/g,'')+'</span>':'<span>노트북 등록</span><button type="button">등록 요청</button>';
+      }
+      if(cls+html===drawn)return;drawn=cls+html;bar.className=cls;bar.innerHTML=html;bar.hidden=!html;
       const b=bar.querySelector('button');if(b)b.onclick=register;
     }
+    window.addEventListener('hashchange',draw);
 
     // ===== 원래 저장 기능 뒤에 붙이기 =====
     const original=window.saveDb;let timer=0;
