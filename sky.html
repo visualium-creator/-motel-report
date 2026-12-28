@@ -795,5 +795,137 @@ document.addEventListener('keydown',function(e){
 });
 loadPage();
 </script>
+
+<!-- ============================================================
+     실시간 전송 (사장님 페이지용) — 위쪽 원래 코드와 분리된 부분
+     이 부분이 고장 나거나 인터넷이 끊겨도 입력·저장·제출은 그대로 된다.
+     통째로 지우면 예전 웹앱과 똑같아진다.
+     ============================================================ -->
+<style>
+.live-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;line-height:1.5;color:#5F5E5A;margin:0 0 .6rem;padding:0 2px}
+.live-bar.box{background:#FEF3C7;color:#92400E;border-radius:7px;padding:8px 12px;font-size:13px}
+.live-bar.bad{background:#FEE2E2;color:#991B1B;border-radius:7px;padding:10px 12px;font-size:14px;font-weight:600}
+.live-dot{width:8px;height:8px;border-radius:50%;background:#1D9E75;flex:none}
+.live-dot.off{background:#D97706}
+.live-bar button{font:inherit;font-weight:600;padding:6px 14px;border-radius:7px;border:1px solid #D97706;background:#fff;color:#92400E;cursor:pointer}
+.live-code{font-size:20px;font-weight:700;letter-spacing:2px;color:#111}
+</style>
+<script>
+(function(){
+  try{
+    // ===== 설정 =====
+    const URL_='https://motel-admin.visualium.workers.dev/live/';
+    const APP='스카이호텔',DB_KEY='skyDb',MY_KEY='skyLive';
+    const EMPTY={exp:'[]',notes:'[]',claims:'[]',staff:'{"am":"","day":"","night":""}',sub:'""'};
+
+    // ===== 노트북에 기억해두는 것: 출입증, 아직 못 보낸 변경, 마지막으로 본 상태 =====
+    const load=()=>{try{return JSON.parse(localStorage.getItem(MY_KEY))||{};}catch(e){return {};}};
+    const save=m=>{try{localStorage.setItem(MY_KEY,JSON.stringify(m));return true;}catch(e){return false;}};
+    const hash=s=>{let a=5381,b=52711;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=(a*33)^c;b=(b*31)^c;}return (a>>>0).toString(36)+(b>>>0).toString(36)+s.length.toString(36);};
+    const todayS=()=>new Date().toISOString().slice(0,10);
+    const near=d=>{const n=Math.round((Date.parse(d)-Date.parse(todayS()))/864e5);return n>=-2&&n<=60;};
+    function partsOf(day){
+      const p={exp:day.expenses||[],notes:day.notes||[],claims:day.claims||[],staff:Object.assign({am:'',day:'',night:''},day.staff),sub:day.submitted?(day.submittedAt||'제출'):''};
+      Object.keys(day.rooms||{}).forEach(r=>{p['r:'+r]=day.rooms[r]||[];});
+      return p;
+    }
+    // 바뀐 부분만 골라서 보낼 목록에 넣는다 (빈 화면은 보내지 않는다)
+    function collect(db){
+      const m=load();if(m.status!=='ok')return;
+      m.seen=m.seen||{};m.out=m.out||[];m.seq=m.seq||0;let changed=false;
+      Object.keys(db).forEach(k=>{
+        const i=k.indexOf('__');const date=k.slice(0,i);if(k.slice(i+2)!==APP||!near(date))return;
+        const seen=m.seen[date]=m.seen[date]||{};const parts=partsOf(db[k]);
+        Object.keys(parts).forEach(name=>{
+          const text=JSON.stringify(parts[name]);const h=hash(text);
+          const before=seen[name]!==undefined?seen[name]:hash(EMPTY[name]||'[]');
+          if(h===before)return;
+          seen[name]=h;m.out.push({seq:++m.seq,date,part:name,value:parts[name],at:Date.now()});changed=true;
+        });
+      });
+      Object.keys(m.seen).forEach(d=>{if(!near(d)){delete m.seen[d];changed=true;}});
+      if(m.out.length>600){m.out=[];m.seen={};}              // 너무 오래 끊겼으면 다음에 전체를 다시 보낸다
+      if(changed)save(m);
+    }
+
+    // ===== 서버와 통신 =====
+    async function post(path,body){
+      const c=new AbortController();const t=setTimeout(()=>c.abort(),15000);
+      try{const r=await fetch(URL_+path,{method:'POST',body:JSON.stringify(body),signal:c.signal});return{code:r.status,data:await r.json().catch(()=>({}))};}
+      finally{clearTimeout(t);}
+    }
+    let busy=false,again=false,lastTry=0,online=true,failedSave=false;
+    async function talk(){
+      const m=load();if(!m.token)return;
+      if(busy){again=true;return;}busy=true;lastTry=Date.now();
+      try{
+        const items=(m.out||[]).slice(0,150);
+        const r=await post('sync',{token:m.token,items});
+        const n=load();
+        if(n.token===m.token){
+          if(r.code===401){save({status:'none',cut:true});online=true;}
+          else if(r.data.status==='pending'){online=true;}
+          else if(r.data.status==='ok'){
+            online=true;
+            if(n.status!=='ok'){n.status='ok';n.seen={};n.out=[];n.seq=r.data.seq||0;save(n);collect(loadDb());again=true;}
+            else{n.out=(n.out||[]).filter(x=>x.seq>r.data.seq);if(!n.out.length&&n.seq<r.data.seq)n.seq=r.data.seq;save(n);if(n.out.length)again=true;}
+          }else online=false;
+        }
+      }catch(e){online=false;}
+      busy=false;draw();
+      if(again){again=false;if(online)setTimeout(run,300);}
+    }
+    // 창이 두 개 열려 있어도 한 번에 하나만 보낸다
+    const run=()=>navigator.locks?navigator.locks.request('skyLive',talk).catch(()=>{}):talk();
+
+    async function register(){
+      const b=bar.querySelector('button');if(b){b.disabled=true;b.textContent='요청 중...';}
+      try{
+        const r=await post('register',{app:APP});
+        if(r.data.token)save({status:'pending',token:r.data.token,code:r.data.code});
+        else alert(r.code===429?'요청이 너무 많습니다. 30분 뒤에 다시 눌러주세요.':'지금은 등록할 수 없습니다. 잠시 후 다시 눌러주세요.');
+      }catch(e){alert('인터넷 연결을 확인해주세요.');}
+      draw();
+    }
+
+    // ===== 위쪽 안내 줄 =====
+    const bar=document.createElement('div');bar.className='live-bar';bar.setAttribute('role','status');
+    document.querySelector('.wrap .header').after(bar);
+    let drawn='';
+    function draw(){
+      const m=load();const wait=(m.out||[]).length;let cls='live-bar',html='';
+      if(failedSave){cls+=' bad';html='⚠️ 방금 입력이 저장되지 않았습니다. 새로고침하지 말고 사장님께 바로 연락해주세요.';}
+      else if(m.status==='pending'){cls+=' box';html='<span>사장님께 이 확인번호를 알려주세요</span><span class="live-code">'+String(m.code).replace(/\D/g,'')+'</span><span>승인되면 자동으로 연결됩니다. 입력은 계속하셔도 됩니다.</span>';}
+      else if(m.status==='ok')html=online?'<span class="live-dot"></span><span>사장님 페이지에 연결됨</span>':'<span class="live-dot off"></span><span>사장님 페이지 연결 끊김'+(wait?' · '+wait+'건은 연결되면 자동 전송':'')+' (입력과 제출은 정상입니다)</span>';
+      else{cls+=' box';html='<span>'+(m.cut?'사장님 페이지 연결이 해제됐습니다.':'이 노트북은 아직 사장님 페이지에 등록되지 않았습니다.')+'</span><button type="button">등록 요청</button>';}
+      if(cls+html===drawn)return;drawn=cls+html;bar.className=cls;bar.innerHTML=html;
+      const b=bar.querySelector('button');if(b)b.onclick=register;
+    }
+
+    // ===== 원래 저장 기능 뒤에 붙이기 =====
+    const original=window.saveDb;let timer=0;
+    window.saveDb=function(db){
+      original(db);
+      try{
+        const bad=localStorage.getItem(DB_KEY)!==JSON.stringify(db);
+        if(bad!==failedSave){failedSave=bad;draw();}
+        collect(db);clearTimeout(timer);timer=setTimeout(run,700);
+      }catch(e){}
+    };
+    // 담당자 이름은 적는 즉시 저장
+    ['s-am','s-day','s-night'].forEach(id=>document.getElementById(id).addEventListener('input',()=>{try{saveCurrentStaff();}catch(e){}}));
+
+    // ===== 주기적으로 확인 =====
+    setInterval(()=>{
+      const m=load();if(!m.token)return;const gap=Date.now()-lastTry;
+      if(m.status==='pending'?gap>=5000:(m.out||[]).length?gap>=20000:gap>=120000)run();
+    },5000);
+    window.addEventListener('online',run);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)run();});
+    window.addEventListener('storage',e=>{if(e.key===MY_KEY)draw();});
+    draw();collect(loadDb());run();
+  }catch(e){}
+})();
+</script>
 </body>
 </html>
